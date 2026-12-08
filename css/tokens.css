@@ -1,0 +1,46 @@
+/* ChPlans design tokens — palette taken from the ETW27 Live page.
+   Soft dark ground (never pure black or white), a calm blue for structure,
+   and the warm coral kept only for deadlines and anything urgent. */
+:root {
+  color-scheme: dark;
+
+  --bg:         #16181d;
+  --surface:    #1d2027;
+  --surface-2:  #242832;
+  --surface-3:  #2b303b;
+  --line:       #2c303a;
+  --ink:        #e4e6eb;
+  --ink-2:      #b4b9c3;
+  --muted:      #858c99;
+
+  --brand:      #8098ee;
+  --brand-soft: #252c45;
+  --due:        #ef7a6c;   /* deadlines only */
+  --due-soft:   #3a2624;
+  --ok:         #6cc495;
+  --ok-soft:    #1f3329;
+  --warn:       #e0b558;
+
+  /* block colors */
+  --c-blue:   #8098ee;
+  --c-cyan:   #5cc3d6;
+  --c-green:  #79c48a;
+  --c-amber:  #e0b558;
+  --c-pink:   #e08cb5;
+  --c-violet: #a993ec;
+
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --display: "Bricolage Grotesque", "Inter", "Segoe UI", system-ui, sans-serif;
+
+  --r-sm: 8px;
+  --r: 12px;
+  --r-lg: 20px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px -16px rgba(0, 0, 0, .6);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --spring: cubic-bezier(.34, 1.4, .64, 1);
+
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
