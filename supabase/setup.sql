@@ -19,6 +19,7 @@ create table if not exists public.todos (
   user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
   title       text not null,
   notes       text,
+  tag         text not null default 'OTHER',
   priority    smallint not null default 2 check (priority between 1 and 3),  -- 1 low, 2 medium, 3 high
   work_date   date,
   deadline    date,
@@ -48,3 +49,6 @@ create policy "own todos" on public.todos
   for all to authenticated
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
+
+-- v2: tags on to-dos (adds the column if you ran an older version of this file)
+alter table public.todos add column if not exists tag text not null default 'OTHER';

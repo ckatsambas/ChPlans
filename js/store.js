@@ -101,7 +101,7 @@ export function deleteBlock(id) {
 
 export function saveTodo(data) {
   const prev = state.todos.find((t) => t.id === data.id);
-  const base = prev || { done: false, done_at: null, created_at: new Date().toISOString(), deleted: false };
+  const base = prev || { done: false, done_at: null, created_at: new Date().toISOString(), deleted: false, tag: 'OTHER' };
   put('todos', { ...base, ...data, id: data.id || uid() });
 }
 
@@ -138,6 +138,7 @@ export function user() {
 
 export async function init() {
   load();
+  if (state.mode === 'local') { purge(); save(); }
   const c = client();
   if (c) {
     const { data } = await c.auth.getSession();
@@ -214,9 +215,9 @@ function toRow(kind, r, userId) {
     const { id, title, days, start_time, end_time, color, tag, deleted, updated_at } = r;
     return { id, user_id: userId, title, days, start_time, end_time, color, tag: tag || null, deleted: !!deleted, updated_at };
   }
-  const { id, title, notes, priority, work_date, deadline, done, done_at, created_at, deleted, updated_at } = r;
+  const { id, title, notes, tag, priority, work_date, deadline, done, done_at, created_at, deleted, updated_at } = r;
   return {
-    id, user_id: userId, title, notes: notes || null, priority, work_date: work_date || null,
+    id, user_id: userId, title, notes: notes || null, tag: tag || 'OTHER', priority, work_date: work_date || null,
     deadline: deadline || null, done: !!done, done_at, created_at, deleted: !!deleted, updated_at,
   };
 }
@@ -225,6 +226,30 @@ function fromRow(kind, r) {
   const { user_id, ...rest } = r;
   if (kind === 'blocks') rest.days = (rest.days || []).map(Number);
   return rest;
+}
+
+/* ---------- retention: keep 14 days of history ---------- */
+const KEEP_DAYS = 14;
+const lastDate = (t) => [t.work_date, t.deadline].filter(Boolean).sort().pop();
+
+/** Finished to-dos whose dates are all more than 14 days ago are deleted for good,
+ *  everywhere. Unfinished ones stay until you close them. */
+function purge() {
+  const d = new Date(); d.setDate(d.getDate() - KEEP_DAYS);
+  const cutoff = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const old = d.toISOString();
+  const gone = { todos: [], blocks: [] };
+  state.todos = state.todos.filter((t) => {
+    const drop = (t.done && lastDate(t) < cutoff) || (t.deleted && t.updated_at < old);
+    if (drop && !state.pending.todos[t.id]) { gone.todos.push(t.id); return false; }
+    return true;
+  });
+  state.blocks = state.blocks.filter((b) => {
+    const drop = b.deleted && b.updated_at < old;
+    if (drop && !state.pending.blocks[b.id]) { gone.blocks.push(b.id); return false; }
+    return true;
+  });
+  return gone;
 }
 
 export function sync() {
@@ -241,6 +266,13 @@ export function sync() {
     try {
       const c = client();
       const userId = session.user.id;
+      const gone = purge();
+      for (const [kind, ids] of Object.entries(gone)) {
+        if (ids.length) {
+          const { error } = await c.from(TABLES[kind]).delete().in('id', ids);
+          if (error) throw error;
+        }
+      }
       for (const [kind, table] of Object.entries(TABLES)) {
         // push
         const ids = Object.keys(state.pending[kind]);

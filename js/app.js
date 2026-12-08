@@ -10,6 +10,7 @@ const ui = {
   anchor: D.today(),
   slide: '', // animation direction for the calendar body
   todoFilter: 'open',
+  todoSort: localStorage.getItem('chplans:sort') || 'day', // day | priority | tag
   programLocked: null, // decided on first render of the program view
   authMode: 'signin',
   authError: '',
@@ -18,6 +19,10 @@ const ui = {
 
 const COLORS = ['blue', 'cyan', 'green', 'amber', 'pink', 'violet'];
 const PRIORITY = { 1: 'Low', 2: 'Medium', 3: 'High' };
+const TAGS = ['ODYCEO', 'UNIVERSITY', 'APPLICATIONS ABROAD', 'THESIS', 'OTHER'];
+const tagOf = (t) => (TAGS.includes(t.tag) ? t.tag : 'OTHER');
+const lastDate = (t) => [t.work_date, t.deadline].filter(Boolean).sort().pop();
+const KEEP_FROM = () => D.iso(D.addDays(D.today(), -14));
 
 const $app = document.getElementById('app');
 const $layer = document.getElementById('sheet-layer');
@@ -195,8 +200,9 @@ function weekView(start) {
     const isToday = day === todayIso;
     const isPast = day < todayIso;
     const blocks = S.blocksForDay(i);
-    const tasks = S.tasksOn(day).length;
-    const dues = S.deadlinesOn(day).length;
+    const hist = { includeDone: day < todayIso }; // past days also show finished ones (history)
+    const tasks = S.tasksOn(day, hist).length;
+    const dues = S.deadlinesOn(day, hist).length;
     html += `
       <li class="day ${isToday ? 'is-today' : ''} ${isPast ? 'is-past' : ''}" style="--i:${i}">
         <button class="day-date" data-day="${day}" aria-label="Open ${D.fmtLong(date)}">
@@ -206,7 +212,7 @@ function weekView(start) {
         <div class="day-body">
           ${blocks.length ? `<ul class="blocks">${blocks.map((b) => blockRow(b, isToday, nowMin)).join('')}</ul>`
             : '<p class="day-free">No fixed plans</p>'}
-          ${countsRow(day, tasks, dues)}
+          ${isToday ? todayItems(day) : countsRow(day, tasks, dues)}
         </div>
       </li>`;
   }
@@ -238,6 +244,15 @@ function countsRow(day, tasks, dues) {
     </div>`;
 }
 
+function todayItems(day) {
+  const seen = new Set();
+  const items = [...S.tasksOn(day, { includeDone: true }), ...S.deadlinesOn(day, { includeDone: true })]
+    .filter((t) => !seen.has(t.id) && seen.add(t.id))
+    .sort((a, b) => a.done - b.done || b.priority - a.priority);
+  if (!items.length) return '';
+  return `<ul class="todo-list todo-list--compact today-list">${items.map((t) => todoRow(t, true)).join('')}</ul>`;
+}
+
 function monthView() {
   const first = new Date(ui.anchor.getFullYear(), ui.anchor.getMonth(), 1);
   const gridStart = D.weekStart(first);
@@ -250,8 +265,9 @@ function monthView() {
     const day = D.iso(date);
     const out = date.getMonth() !== first.getMonth();
     const blocks = S.blocksForDay(D.dow(date));
-    const tasks = S.tasksOn(day).length;
-    const dues = S.deadlinesOn(day).length;
+    const hist = { includeDone: day < todayIso }; // past days also show finished ones (history)
+    const tasks = S.tasksOn(day, hist).length;
+    const dues = S.deadlinesOn(day, hist).length;
     html += `
       <button class="mcell ${out ? 'is-out' : ''} ${day === todayIso ? 'is-today' : ''} ${day < todayIso ? 'is-past' : ''}" data-day="${day}" aria-label="${D.fmtLong(date)}: ${plural(tasks, 'task', 'tasks')}, ${plural(dues, 'deadline', 'deadlines')}">
         <span class="mcell-num">${date.getDate()}</span>
@@ -292,18 +308,29 @@ function byPrimary(a, b) {
 function todosView() {
   const all = S.todos();
   const open = all.filter((t) => !t.done);
-  const done = all.filter((t) => t.done);
+  // finished to-dos from past days live only in the calendar
+  const done = all.filter((t) => t.done && lastDate(t) >= D.iso(D.today()));
   const showDone = ui.todoFilter === 'done';
   let body;
   if (showDone) {
     const list = done.sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
     body = list.length ? `<ul class="todo-list">${list.map((t) => todoRow(t)).join('')}</ul>`
-      : '<div class="empty"><p>Finished to-dos show up here.</p></div>';
+      : '<div class="empty"><p>To-dos you finish show up here until their day passes. After that, find them in the calendar for 14 days.</p></div>';
   } else if (!open.length) {
     body = `<div class="empty">
       <p class="empty-title">Nothing to do yet</p>
       <p>Add what you need to get done this week. Give each one a day to work on it, a deadline, or both.</p>
       <button class="btn btn--primary" data-act="new-todo">${I.plus}Add a to-do</button></div>`;
+  } else if (ui.todoSort !== 'day') {
+    const groups = ui.todoSort === 'priority'
+      ? [3, 2, 1].map((p) => [`${PRIORITY[p]} priority`, (x) => x.priority === p])
+      : TAGS.map((tag) => [tag, (x) => tagOf(x) === tag]);
+    body = groups.map(([label, test]) => {
+      const items = open.filter(test).sort(byPrimary);
+      if (!items.length) return '';
+      return `<section class="group"><h2>${label}<span>${items.length}</span></h2>
+        <ul class="todo-list">${items.map((x) => todoRow(x)).join('')}</ul></section>`;
+    }).join('');
   } else {
     const t = D.today();
     const tIso = D.iso(t);
@@ -338,6 +365,11 @@ function todosView() {
         <button class="btn btn--primary head-add" data-act="new-todo">${I.plus}Add to-do</button>
       </div>
     </header>
+    ${showDone ? '' : `<div class="sortbar"><span>Sort by</span>
+      <div class="seg" data-on="${ui.todoSort}">
+        <span class="seg-thumb"></span>
+        ${['day', 'priority', 'tag'].map((k) => `<button data-sort="${k}" aria-selected="${ui.todoSort === k}">${k === 'day' ? 'Day' : k === 'priority' ? 'Priority' : 'Tag'}</button>`).join('')}
+      </div></div>`}
     <div class="todos-body">${body}</div>`;
 }
 
@@ -353,8 +385,8 @@ function dueText(day) {
   return 'Due ' + (/^(Today|Tomorrow|Yesterday)$/.test(r) ? r.toLowerCase() : r);
 }
 
-function todoRow(t, compact = false) {
-  const meta = [];
+function todoRow(t, compact = false, repeat = false) {
+  const meta = [`<span class="chip chip--tag">${tagOf(t)}</span>`];
   if (t.work_date) meta.push(`<span class="chip chip--work">${I.dot}${D.relative(t.work_date)}</span>`);
   if (t.deadline) meta.push(`<span class="chip chip--due ${t.done ? '' : dueClass(t.deadline)}">${I.flag}${dueText(t.deadline)}</span>`);
   return `
@@ -365,6 +397,7 @@ function todoRow(t, compact = false) {
         ${!compact && t.notes ? `<span class="todo-notes">${esc(t.notes)}</span>` : ''}
         <span class="todo-meta">${meta.join('')}${!compact && t.priority === 3 ? '<span class="chip chip--hi">High priority</span>' : ''}</span>
       </button>
+      ${repeat ? `<button class="repeat" data-repeat="${t.id}">Set again</button>` : ''}
     </li>`;
 }
 
@@ -465,6 +498,7 @@ function daySheet() {
   const tasks = S.tasksOn(day, { includeDone: true });
   const dues = S.deadlinesOn(day, { includeDone: true });
   const list = (tab === 'tasks' ? tasks : dues).sort((a, b) => a.done - b.done || b.priority - a.priority);
+  const past = day < D.iso(D.today());
   const openTasks = tasks.filter((t) => !t.done).length;
   const openDues = dues.filter((t) => !t.done).length;
   const rel = D.relative(day);
@@ -478,9 +512,9 @@ function daySheet() {
         <button data-daytab="tasks" aria-selected="${tab === 'tasks'}">Tasks${openTasks ? ` <b>${openTasks}</b>` : ''}</button>
         <button data-daytab="deadlines" aria-selected="${tab === 'deadlines'}">Deadlines${openDues ? ` <b class="b-due">${openDues}</b>` : ''}</button>
       </div>
-      ${list.length ? `<ul class="todo-list">${list.map((t) => todoRow(t)).join('')}</ul>`
-        : `<p class="empty-small">${tab === 'tasks' ? 'No tasks planned for this day.' : 'Nothing due this day.'}</p>`}
-      <button class="btn btn--ghost btn--block" data-act="new-todo-day">${I.plus}${tab === 'tasks' ? 'Plan a task for this day' : 'Add a deadline on this day'}</button>
+      ${list.length ? `<ul class="todo-list">${list.map((t) => todoRow(t, false, past)).join('')}</ul>`
+        : `<p class="empty-small">${day < KEEP_FROM() ? 'History is kept for 14 days.' : tab === 'tasks' ? 'No tasks planned for this day.' : 'Nothing due this day.'}</p>`}
+      ${past ? '' : `<button class="btn btn--ghost btn--block" data-act="new-todo-day">${I.plus}${tab === 'tasks' ? 'Plan a task for this day' : 'Add a deadline on this day'}</button>`}
     </div>`;
 }
 
@@ -494,16 +528,18 @@ function refreshDaySheet() {
 /* ----- to-do form ----- */
 function openTodoForm(id = null, preset = {}) {
   const t = id ? S.todos().find((x) => x.id === id) : null;
-  const v = t || { title: '', notes: '', priority: 2, work_date: '', deadline: '', ...preset };
+  const v = t || { title: '', notes: '', tag: 'OTHER', priority: 2, work_date: '', deadline: '', ...preset };
   const back = dayCtx && !$layer.hidden ? dayCtx : null;
   openSheet(`
-    ${sheetHead(t ? 'Edit to-do' : 'New to-do')}
+    ${sheetHead(t ? 'Edit to-do' : preset.title ? 'Set again' : 'New to-do', preset.title && !t ? 'Pick new dates' : '')}
     <form class="sheet-body form" data-form="todo" novalidate>
       <input type="hidden" name="id" value="${t ? t.id : ''}">
       <label class="field"><span>Title</span>
         <input name="title" value="${esc(v.title)}" maxlength="120" required autofocus placeholder="What needs doing?"></label>
       <label class="field"><span>Explanation</span>
         <textarea name="notes" rows="3" maxlength="2000" placeholder="Details, links, steps (optional)">${esc(v.notes)}</textarea></label>
+      <label class="field"><span>Tag</span>
+        <select name="tag">${TAGS.map((x) => `<option ${tagOf(v) === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <fieldset class="field"><legend>Priority</legend>
         <div class="seg seg--full seg--prio" data-on="p${v.priority}">
           <span class="seg-thumb"></span>
@@ -643,6 +679,12 @@ document.addEventListener('click', async (e) => {
   }
   if (d.step) return step(Number(d.step));
   if (d.filter) { ui.todoFilter = d.filter; return render(); }
+  if (d.sort) { ui.todoSort = d.sort; localStorage.setItem('chplans:sort', d.sort); return render(); }
+  if (d.repeat) {
+    const o = S.todos().find((t) => t.id === d.repeat);
+    dayCtx = null;
+    return openTodoForm(null, { title: o.title, notes: o.notes || '', tag: tagOf(o), priority: o.priority });
+  }
   if (d.toggle) {
     const wasDone = S.todos().find((t) => t.id === d.toggle)?.done;
     if (!wasDone) {
@@ -730,6 +772,7 @@ document.addEventListener('submit', async (e) => {
       id: fd.get('id') || undefined,
       title: fd.get('title').trim(),
       notes: fd.get('notes').trim(),
+      tag: fd.get('tag') || 'OTHER',
       priority: Number(fd.get('priority') || 2),
       work_date: fd.get('work_date') || null,
       deadline: fd.get('deadline') || null,
