@@ -685,3 +685,4 @@ select:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px 
 .settings-btn .sync-dot { position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; }
 .head-title { padding-right: 48px; }
 @media (min-width: 900px) { .settings-btn { display: none; } .head-title { padding-right: 0; } }
+@media (max-width: 899px) { .head-controls { width: 100%; } }
