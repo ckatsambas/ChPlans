@@ -324,3 +324,17 @@ export function sync() {
   })();
   return syncing;
 }
+
+/* ---------- morning summary subscriptions ---------- */
+export async function savePush(sub, time) {
+  const { error } = await client().from('push_subscriptions').upsert({
+    endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth,
+    notify_time: time, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Athens',
+    user_id: session.user.id,
+  }, { onConflict: 'endpoint' });
+  if (error) throw error;
+}
+
+export async function removePush(endpoint) {
+  await client().from('push_subscriptions').delete().eq('endpoint', endpoint);
+}

@@ -52,3 +52,21 @@ create policy "own todos" on public.todos
 
 -- v2: tags on to-dos (adds the column if you ran an older version of this file)
 alter table public.todos add column if not exists tag text not null default 'OTHER';
+
+-- v3: morning summary. Each device that turns it on is stored here.
+create table if not exists public.push_subscriptions (
+  endpoint     text primary key,
+  user_id      uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  p256dh       text not null,
+  auth         text not null,
+  notify_time  text not null default '08:30',
+  tz           text not null default 'Europe/Athens',
+  last_sent    date,
+  created_at   timestamptz not null default now()
+);
+alter table public.push_subscriptions enable row level security;
+drop policy if exists "own subscriptions" on public.push_subscriptions;
+create policy "own subscriptions" on public.push_subscriptions
+  for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);

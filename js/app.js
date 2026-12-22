@@ -1,5 +1,7 @@
 import * as D from './dates.js';
 import * as S from './store.js';
+import * as V from './voice.js';
+import { VAPID_PUBLIC_KEY } from './config.js';
 
 /* ============================================================
    UI state (not synced)
@@ -40,6 +42,7 @@ const I = {
   week: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></svg>',
   prev: '<svg viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></svg>',
   next: '<svg viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></svg>',
+  mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   lock: '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>',
@@ -66,7 +69,7 @@ function render() {
     <main class="main" id="main">${main}</main>
     ${ui.view === 'calendar' ? `<aside class="side">${upNextView()}</aside>` : ''}
     ${tabbarView()}
-    ${ui.view !== 'program' ? `<button class="fab" data-act="new-todo" aria-label="Add to-do">${I.plus}</button>` : ''}
+    ${ui.view !== 'program' ? `<button class="fab fab--mic" data-act="voice" aria-label="Add to-dos by voice">${I.mic}</button><button class="fab" data-act="new-todo" aria-label="Add to-do">${I.plus}</button>` : ''}
   `;
   ui.slide = '';
 }
@@ -289,7 +292,7 @@ function upNextView() {
     .filter((x) => !x.done && (primaryDate(x) <= horizon || (x.deadline && x.deadline < t)))
     .sort(byPrimary);
   return `
-    <header class="side-head"><h2>Coming up</h2><button class="icon-btn" data-act="new-todo" aria-label="Add to-do">${I.plus}</button></header>
+    <header class="side-head"><h2>Coming up</h2><span><button class="icon-btn" data-act="voice" aria-label="Add to-dos by voice">${I.mic}</button><button class="icon-btn" data-act="new-todo" aria-label="Add to-do">${I.plus}</button></span></header>
     ${items.length ? `<ul class="todo-list todo-list--compact">${items.map((x) => todoRow(x, true)).join('')}</ul>`
       : '<p class="empty-small">Nothing due in the next 7 days.</p>'}
     <button class="link" data-view="todos">All to-dos</button>`;
@@ -362,6 +365,7 @@ function todosView() {
           <button data-filter="open" aria-selected="${!showDone}">Open</button>
           <button data-filter="done" aria-selected="${showDone}">Done</button>
         </div>
+        <button class="btn btn--ghost head-add" data-act="voice">${I.mic}Speak</button>
         <button class="btn btn--primary head-add" data-act="new-todo">${I.plus}Add to-do</button>
       </div>
     </header>
@@ -470,6 +474,7 @@ function openSheet(html, { onMount, wide = false } = {}) {
 
 function closeSheet() {
   if ($layer.hidden) return;
+  if ($layer.querySelector('[data-voice]')) V.stopVoice();
   $layer.classList.remove('is-open');
   document.body.classList.remove('has-sheet');
   setTimeout(() => { $layer.hidden = true; $layer.innerHTML = ''; }, 260);
@@ -624,11 +629,143 @@ function openSettings() {
           <div class="setting-actions"><button class="btn btn--primary" data-act="go-signin">Sign in to sync</button></div>`}
       </section>
       <section class="setting">
+        <h3>Morning summary</h3>
+        <p class="muted">A notification with today’s program, tasks and deadlines. On iPhone it works from the home-screen app.</p>
+        <div class="setting-actions">
+          <input type="time" id="notify-time" value="${localStorage.getItem('chplans:notifyTime') || '08:30'}" style="max-width:140px">
+          <button class="btn ${localStorage.getItem('chplans:push') ? 'btn--ghost' : 'btn--primary'}" data-act="push-toggle">${localStorage.getItem('chplans:push') ? 'Turn off' : 'Turn on'}</button>
+        </div>
+        <p class="form-error" id="push-msg" hidden></p>
+      </section>
+      <section class="setting">
+        <h3>Voice answers</h3>
+        <p class="muted">The app asks in English. Pick the language you answer in.</p>
+        <div class="seg" data-on="${localStorage.getItem('chplans:voiceLang') === 'el-GR' ? 'done' : 'open'}">
+          <span class="seg-thumb"></span>
+          <button data-vlang="en-US" aria-selected="${localStorage.getItem('chplans:voiceLang') !== 'el-GR'}">English</button>
+          <button data-vlang="el-GR" aria-selected="${localStorage.getItem('chplans:voiceLang') === 'el-GR'}">Ελληνικά</button>
+        </div>
+      </section>
+      <section class="setting">
         <h3>Install on iPhone</h3>
         <p class="muted">Open this page in Safari, tap Share, then “Add to Home Screen”. ChPlans then opens full screen like an app.</p>
       </section>
     </div>`);
 }
+
+/* ============================================================
+   Voice to-dos
+   ============================================================ */
+let voiceItems = [];
+const VSTATE = {
+  speaking: 'Asking…', listening: 'Listening… speak now', heard: 'Got it', done: 'Done',
+  denied: 'Microphone or speech recognition is blocked. Allow it in Settings → Safari (or your browser), then try again.',
+};
+
+function openVoice() {
+  if (!V.voiceSupported()) {
+    toast('Voice input isn’t supported in this browser. Use Safari on iPhone or Chrome/Edge on PC.');
+    return;
+  }
+  voiceItems = [];
+  dayCtx = null;
+  const lang = localStorage.getItem('chplans:voiceLang') || 'en-US';
+  openSheet(`
+    ${sheetHead('Speak your to-dos', lang === 'el-GR' ? 'Answering in Greek' : 'Answering in English')}
+    <div class="sheet-body voice">
+      <div class="orb" data-orb><span></span></div>
+      <p class="voice-state" data-vstate>Starting…</p>
+      <p class="voice-heard" data-vheard></p>
+      <ul class="voice-list" data-vlist></ul>
+      <div class="form-actions">
+        <button class="btn btn--ghost" data-act="voice-stop" data-vstop>Stop</button>
+        <span class="spacer"></span>
+        <button class="btn btn--primary" data-act="voice-save" data-vsave disabled>Save to-dos</button>
+      </div>
+    </div>`, { onMount: (sh) => { sh.dataset.voice = '1'; } });
+  V.runVoice(lang, {
+    setState(state, question, heard) {
+      const sh = $layer.querySelector('[data-voice]');
+      if (!sh) return;
+      sh.querySelector('[data-orb]').dataset.state = state;
+      sh.querySelector('[data-vstate]').textContent = state === 'speaking' || state === 'listening' ? `${VSTATE[state]}  ${question}` : VSTATE[state] || '';
+      if (heard !== undefined) sh.querySelector('[data-vheard]').textContent = heard ? `“${heard}”` : '';
+      if (state === 'speaking') sh.querySelector('[data-vheard]').textContent = '';
+    },
+    addItem(t) { voiceItems.push(t); drawVoiceList(); },
+  }).then(() => {
+    const sh = $layer.querySelector('[data-voice]');
+    if (sh) { sh.querySelector('[data-vstop]').hidden = true; sh.querySelector('[data-orb]').dataset.state = 'done'; }
+  });
+}
+
+function drawVoiceList() {
+  const sh = $layer.querySelector('[data-voice]');
+  if (!sh) return;
+  sh.querySelector('[data-vlist]').innerHTML = voiceItems.map((t, i) => `
+    <li class="vitem">
+      <div><strong>${esc(t.title)}</strong>
+        ${t.notes ? `<span class="todo-notes">${esc(t.notes)}</span>` : ''}
+        <span class="todo-meta"><span class="chip chip--tag">${t.tag}</span><span class="chip">${PRIORITY[t.priority]}</span>
+        ${t.work_date ? `<span class="chip chip--work">${I.dot}${D.relative(t.work_date)}${t.assumed ? ' (no day given)' : ''}</span>` : ''}
+        ${t.deadline ? `<span class="chip chip--due">${I.flag}${dueText(t.deadline)}</span>` : ''}</span></div>
+      <button class="icon-btn" data-act="voice-remove" data-i="${i}" aria-label="Remove">${I.close}</button>
+    </li>`).join('');
+  sh.querySelector('[data-vsave]').disabled = !voiceItems.length;
+}
+
+function saveVoice() {
+  V.stopVoice();
+  voiceItems.forEach(({ assumed, ...t }) => S.saveTodo(t));
+  const n = voiceItems.length;
+  voiceItems = [];
+  closeSheet();
+  toast(`${plural(n, 'to-do', 'to-dos')} added`);
+}
+
+/* ============================================================
+   Morning summary (web push)
+   ============================================================ */
+function b64ToBytes(b64) {
+  const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+async function togglePush(btn) {
+  const msg = document.getElementById('push-msg');
+  const show = (t) => { msg.hidden = false; msg.textContent = t; };
+  const time = document.getElementById('notify-time').value || '08:30';
+  try {
+    const reg = await navigator.serviceWorker?.ready;
+    if (!reg?.pushManager) return show('Notifications need the home-screen app on iPhone (iOS 16.4 or later), or Chrome/Edge on PC.');
+    if (!S.user()) return show('Sign in first, so the summary knows your plans.');
+    if (localStorage.getItem('chplans:push')) {
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await S.removePush(sub.endpoint); await sub.unsubscribe(); }
+      localStorage.removeItem('chplans:push');
+      btn.textContent = 'Turn on'; btn.className = 'btn btn--primary';
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return show('Notifications are blocked. Allow them for ChPlans in your phone’s Settings → Notifications.');
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
+    await S.savePush(sub.toJSON(), time);
+    localStorage.setItem('chplans:push', '1');
+    localStorage.setItem('chplans:notifyTime', time);
+    btn.textContent = 'Turn off'; btn.className = 'btn btn--ghost';
+    toast(`Morning summary on, every day at ${time}`);
+  } catch (e) {
+    show(e.message || String(e));
+  }
+}
+
+document.addEventListener('change', async (e) => {
+  if (e.target.id !== 'notify-time' || !localStorage.getItem('chplans:push')) return;
+  const time = e.target.value || '08:30';
+  localStorage.setItem('chplans:notifyTime', time);
+  const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if (sub) { await S.savePush(sub.toJSON(), time); toast(`Morning summary moved to ${time}`); }
+});
 
 /* ============================================================
    Toast with undo
@@ -699,7 +836,20 @@ document.addEventListener('click', async (e) => {
   if (d.daytab) { dayCtx.tab = d.daytab; return refreshDaySheet(); }
   if (d.day) return openDay(d.day, d.tab || 'tasks');
 
+  if (d.vlang) {
+    localStorage.setItem('chplans:voiceLang', d.vlang);
+    const seg = el.closest('.seg');
+    seg.dataset.on = d.vlang === 'el-GR' ? 'done' : 'open';
+    seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', b === el));
+    return;
+  }
+
   switch (d.act) {
+    case 'voice': return openVoice();
+    case 'voice-stop': V.stopVoice(); return;
+    case 'voice-save': return saveVoice();
+    case 'voice-remove': voiceItems.splice(Number(d.i), 1); return drawVoiceList();
+    case 'push-toggle': return togglePush(el);
     case 'new-todo': dayCtx = null; return openTodoForm();
     case 'new-todo-day':
       return openTodoForm(null, dayCtx.tab === 'tasks' ? { work_date: dayCtx.day } : { deadline: dayCtx.day });

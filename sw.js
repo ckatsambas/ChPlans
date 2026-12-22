@@ -1,6 +1,6 @@
 // Offline support: the app shell is cached so ChPlans opens without a connection.
 // Bump VERSION whenever you change a file, so phones pick up the new version.
-const VERSION = 'chplans-v2';
+const VERSION = 'chplans-v3';
 const SHELL = [
   './',
   'index.html',
@@ -10,6 +10,7 @@ const SHELL = [
   'js/store.js',
   'js/dates.js',
   'js/config.js',
+  'js/voice.js',
   'js/vendor/supabase.js',
   'manifest.webmanifest',
   'icons/favicon.svg',
@@ -62,4 +63,30 @@ self.addEventListener('fetch', (e) => {
       })
       .catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))),
   );
+});
+
+// Morning summary
+self.addEventListener('push', (e) => {
+  let data = {};
+  try { data = e.data ? e.data.json() : {}; } catch { data = { body: e.data?.text() }; }
+  e.waitUntil((async () => {
+    await self.registration.showNotification(data.title || 'ChPlans', {
+      body: data.body || '',
+      icon: 'icons/icon-192.png',
+      badge: 'icons/icon-192.png',
+      tag: 'morning-summary',
+    });
+    if (data.count !== undefined && self.navigator.setAppBadge) {
+      data.count ? self.navigator.setAppBadge(data.count) : self.navigator.clearAppBadge();
+    }
+  })());
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (wins[0]) return wins[0].focus();
+    return self.clients.openWindow('./');
+  })());
 });
