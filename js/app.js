@@ -69,6 +69,7 @@ function render() {
     <main class="main" id="main">${main}</main>
     ${ui.view === 'calendar' ? `<aside class="side">${upNextView()}</aside>` : ''}
     ${tabbarView()}
+    <button class="settings-btn sync--${syncLabel().cls}" data-act="settings" aria-label="Settings">${I.cog}<span class="sync-dot"></span></button>
     ${ui.view !== 'program' ? `<button class="fab fab--mic" data-act="voice" aria-label="Add to-dos by voice">${I.mic}</button><button class="fab" data-act="new-todo" aria-label="Add to-do">${I.plus}</button>` : ''}
   `;
   ui.slide = '';

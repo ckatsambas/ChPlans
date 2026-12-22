@@ -674,3 +674,14 @@ select:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px 
 .voice .form-actions { width: 100%; }
 @keyframes orb-talk { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.09); } }
 @keyframes orb-ring { from { transform: scale(.8); opacity: .35; } to { transform: scale(1.35); opacity: 0; } }
+
+/* phone: settings button in the top-right corner (the PC has it in the sidebar) */
+.settings-btn {
+  position: absolute; z-index: 15; top: calc(var(--safe-t) + 14px); right: calc(var(--safe-r) + 12px);
+  width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+  color: var(--ink-2); background: var(--surface);
+}
+.settings-btn svg { width: 20px; height: 20px; }
+.settings-btn .sync-dot { position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; }
+.head-title { padding-right: 48px; }
+@media (min-width: 900px) { .settings-btn { display: none; } .head-title { padding-right: 0; } }

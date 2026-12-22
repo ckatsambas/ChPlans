@@ -1,6 +1,6 @@
 // Offline support: the app shell is cached so ChPlans opens without a connection.
 // Bump VERSION whenever you change a file, so phones pick up the new version.
-const VERSION = 'chplans-v3';
+const VERSION = 'chplans-v4';
 const SHELL = [
   './',
   'index.html',
